@@ -24,7 +24,8 @@ from keyboard_matrix import set_keys  # noqa: E402
 import struct
 
 VICE = Path(os.environ.get("VICE", r"C:\C64\Tools\GTK3VICE-3.10-win64\bin\x64sc.exe"))
-TASS = Path(os.environ.get("TASS", r"C:\C64\Tools\64tass-1.60.3243\64tass.exe"))
+KICKASS = Path(os.environ.get("KICKASS", r"C:\C64\Tools\Assembler\KickAssembler5\KickAss.jar"))
+JAVA = os.environ.get("JAVA", "java")
 BUILD = KIT / "build" / "demo"
 OUT = KIT / "build" / "demo-test"
 
@@ -36,12 +37,14 @@ def build():
     subprocess.run([sys.executable, str(KIT / "tools/build_menu.py"), str(KIT / "examples/demo.json"),
                     str(BUILD), "--test"], check=True)
     (BUILD / "demo-wrapper.asm").write_text((KIT / "examples/demo-wrapper.asm").read_text())
-    subprocess.run([str(TASS), "-q", "-o", "demo.prg", "-l", "demo.labels", "demo-wrapper.asm"],
-                   cwd=BUILD, check=True)
+    r = subprocess.run([JAVA, "-jar", str(KICKASS), "demo-wrapper.asm", "-o", "demo.prg", "-symbolfile"],
+                       cwd=BUILD, capture_output=True, text=True)
+    if r.returncode or "Error" in r.stdout:
+        sys.exit(r.stdout + r.stderr)
     labels = {}
-    text = (BUILD / "trainer-menu.labels").read_text() + (BUILD / "demo.labels").read_text()
+    text = (BUILD / "trainer-menu.labels").read_text() + (BUILD / "demo-wrapper.sym").read_text()
     for line in text.splitlines():
-        m = re.match(r"(\w+)\s*=\s*\$([0-9a-fA-F]+)", line)
+        m = re.match(r"\s*(?:\.label\s+)?(\w+)\s*=\s*\$([0-9a-fA-F]+)", line)
         if m:
             labels[m[1]] = int(m[2], 16)
     return labels

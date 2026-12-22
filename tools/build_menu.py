@@ -1,8 +1,9 @@
 """TrainerMenuKit builder.
 
 Reads a per-game JSON menu description, generates config/data sources for
-the 64tass core, assembles a raw binary at the configured base address and
-writes one symbol include usable from ACME, DASM, ca65 and 64tass.
+the KickAssembler core, assembles a raw binary at the configured base address
+and writes the symbols twice: trainer-menu-symbols.asm for KickAssembler
+(#import) and trainer-menu.inc as plain NAME = $xxxx lines.
 
 usage: python build_menu.py CONFIG.json OUTDIR [--test] [--demo]
 """
@@ -17,7 +18,8 @@ import sys
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parents[1]
-TASS = Path(os.environ.get("TASS", r"C:\C64\Tools\64tass-1.60.3243\64tass.exe"))
+KICKASS = Path(os.environ.get("KICKASS", r"C:\C64\Tools\Assembler\KickAssembler5\KickAss.jar"))
+JAVA = os.environ.get("JAVA", "java")
 
 TYPES = {"static": 0, "separator": 0, "space": 0, "text": 0,
          "toggle": 1, "master": 2, "number": 3, "choice": 4,
@@ -101,6 +103,8 @@ class Menu:
         self.theme = dict(THEMES[cfg.get("theme", "blue")])
         self.theme.update({k.upper(): v for k, v in cfg.get("colors", {}).items()})
         self.base = num(cfg["base"])
+        if self.base < 0x0200:
+            raise ValueError("base must be $0200 or higher")
         self.screen = num(cfg.get("screen", "0x0400"))
         if self.screen & 0x3ff:
             raise ValueError("screen must be on a 1 KB boundary")
@@ -287,37 +291,37 @@ class Menu:
             cfg_lines.append(f"COL_{k} = {th[k]}")
         for k in ("BAR_C1", "BAR_C2", "BAR_C3"):
             cfg_lines.append(f"{k} = {th[k]}")
-        (out / "config.inc").write_text("\n".join(cfg_lines) + "\n")
+        (out / "config.asm").write_text("".join(f".const {l}\n" for l in cfg_lines))
 
         d = []
-        d.append("it_type   .byte " + byte_list(t_type))
-        d.append("it_row    .byte " + byte_list(t_row))
-        d.append("it_len    .byte " + byte_list(t_len))
-        d.append("it_min    .byte " + byte_list(t_min))
-        d.append("it_max    .byte " + byte_list(t_max))
-        d.append("it_def    .byte " + byte_list(t_def))
-        d.append("it_key    .byte " + byte_list(t_key))
-        d.append("it_ret    .byte " + byte_list(t_ret))
-        d.append("it_vbase  .byte " + byte_list(t_vbase))
-        d.append("it_gated  .byte " + byte_list(t_gated))
-        d.append("scr_lo    .byte " + ",".join(f"<(SCREEN+{40 * r})" for r in range(25)))
-        d.append("scr_hi    .byte " + ",".join(f">(SCREEN+{40 * r})" for r in range(25)))
+        d.append("it_type: .byte " + byte_list(t_type))
+        d.append("it_row: .byte " + byte_list(t_row))
+        d.append("it_len: .byte " + byte_list(t_len))
+        d.append("it_min: .byte " + byte_list(t_min))
+        d.append("it_max: .byte " + byte_list(t_max))
+        d.append("it_def: .byte " + byte_list(t_def))
+        d.append("it_key: .byte " + byte_list(t_key))
+        d.append("it_ret: .byte " + byte_list(t_ret))
+        d.append("it_vbase: .byte " + byte_list(t_vbase))
+        d.append("it_gated: .byte " + byte_list(t_gated))
+        d.append("scr_lo: .byte " + ",".join(f"<(SCREEN+{40 * r})" for r in range(25)))
+        d.append("scr_hi: .byte " + ",".join(f">(SCREEN+{40 * r})" for r in range(25)))
         if strings:
-            d.append("str_lo    .byte " + ",".join(f"<str{k}" for k in range(len(strings))))
-            d.append("str_hi    .byte " + ",".join(f">str{k}" for k in range(len(strings))))
+            d.append("str_lo: .byte " + ",".join(f"<str{k}" for k in range(len(strings))))
+            d.append("str_hi: .byte " + ",".join(f">str{k}" for k in range(len(strings))))
             for k, s in enumerate(strings):
-                d.append(f"str{k}     .byte {byte_list(scr(s))}")
+                d.append(f"str{k}: .byte {byte_list(scr(s))}")
         else:
-            d.append("str_lo\nstr_hi")
+            d.append("str_lo:\nstr_hi:")
         if self.help_on:
-            d.append("help_lo   .byte " + ",".join(f"<help{k}" if h else "0" for k, h in enumerate(helps)))
-            d.append("help_hi   .byte " + ",".join(f">help{k}" if h else "0" for k, h in enumerate(helps)))
+            d.append("help_lo: .byte " + ",".join(f"<help{k}" if h else "0" for k, h in enumerate(helps)))
+            d.append("help_hi: .byte " + ",".join(f">help{k}" if h else "0" for k, h in enumerate(helps)))
             for k, h in enumerate(helps):
                 if h:
                     if len(h) > 38:
                         raise ValueError(f"help text longer than 38: {h!r}")
-                    d.append(f"help{k}    .byte {(40 - len(h)) // 2},{byte_list(scr(h))},$ff")
-        d.append("runs")
+                    d.append(f"help{k}: .byte {(40 - len(h)) // 2},{byte_list(scr(h))},$ff")
+        d.append("runs:")
         for row, col, colour, text in runs:
             codes = scr(text)
             if len(codes) > 3 and len(set(codes)) == 1:
@@ -326,17 +330,17 @@ class Menu:
                 d.append(f"    .byte {row},{col},{colour},{byte_list(codes)},$ff")
         d.append("    .byte $ff")
         if self.sprites:
-            d.append("bar_shape .byte " + byte_list(shape))
-            d.append("bar_x     .byte " + byte_list(bar_x))
+            d.append("bar_shape: .byte " + byte_list(shape))
+            d.append("bar_x: .byte " + byte_list(bar_x))
         if self.title:
-            d.append("sh_tab    .byte " + byte_list(th["SHIMMER"]))
-        d.append("apply_results")
+            d.append("sh_tab: .byte " + byte_list(th["SHIMMER"]))
+        d.append("apply_results:")
         d += self.apply_code(master[0] if master else None)
         d.append("    rts")
         (out / "data.asm").write_text("\n".join(d) + "\n")
         (out / "main.asm").write_text(
-            f'.include "config.inc"\n* = BASE\n.include "{(KIT / "core" / "menu.asm").as_posix()}"\n'
-            '.include "data.asm"\ntm_end\n')
+            f'#import "config.asm"\n* = BASE\n#import "{(KIT / "core" / "menu.asm").as_posix()}"\n'
+            '#import "data.asm"\ntm_end:\n')
 
     def apply_code(self, master):
         code = []
@@ -345,12 +349,12 @@ class Menu:
             if not st:
                 continue
             stores = st if isinstance(st, list) else [st]
-            code.append(f"    ; {it.get('text', '')}")
+            code.append(f"    // {it.get('text', '')}")
             code.append(f"    ldx tm_values+{i}")
             if it.get("gated") and master is not None:
                 # master off: the item's lowest value (OFF, or the range minimum)
                 low = it["range"][0] if it["type"] == "number" else 0
-                code += [f"    lda tm_values+{master}", "    bne +", f"    ldx #{low}", "+"]
+                code += [f"    lda tm_values+{master}", "    bne !f+", f"    ldx #{low}", "!f:"]
             for s in stores:
                 addr = num(s["addr"])
                 io = 0xd000 <= addr <= 0xdfff
@@ -359,11 +363,11 @@ class Menu:
                 if "bit" in s:
                     mask = num(s["bit"])
                     code += [f"    lda ${addr:04x}", f"    and #${~mask & 0xff:02x}", "    cpx #0",
-                             "    beq +", f"    ora #${mask:02x}", f"+   sta ${addr:04x}"]
+                             "    beq !f+", f"    ora #${mask:02x}", f"!f: sta ${addr:04x}"]
                 elif "map" in s:
-                    code += [f"    lda _map{i}_{stores.index(s)},x", f"    sta ${addr:04x}",
-                             f"    jmp +", f"_map{i}_{stores.index(s)} .byte {byte_list([num(v) for v in s['map']])}",
-                             "+"]
+                    code += [f"    lda map{i}_{stores.index(s)},x", f"    sta ${addr:04x}",
+                             f"    jmp !f+", f"map{i}_{stores.index(s)}: .byte {byte_list([num(v) for v in s['map']])}",
+                             "!f:"]
                 else:
                     add = num(s.get("add", 0)) - num(s.get("sub", 0))
                     code += ["    txa"]
@@ -376,17 +380,21 @@ class Menu:
 
 
 def assemble(out: Path):
-    cmd = [str(TASS), "-q", "-b", "-o", str(out / "trainer-menu.bin"),
-           "-l", str(out / "trainer-menu.labels"), "-L", str(out / "trainer-menu.lst"),
-           str(out / "main.asm")]
+    cmd = [JAVA, "-jar", str(KICKASS), str(out / "main.asm"), "-binfile",
+           "-o", str(out / "trainer-menu.bin"), "-symbolfile",
+           "-bytedumpfile", str(out / "trainer-menu.lst")]
     r = subprocess.run(cmd, cwd=out, capture_output=True, text=True)
-    if r.returncode:
+    (out / "kickass.log").write_text(r.stdout + r.stderr)
+    if r.returncode or "Error" in r.stdout:
         sys.exit(r.stdout + r.stderr)
     labels = {}
-    for line in (out / "trainer-menu.labels").read_text().splitlines():
-        m = re.match(r"(\w+)\s*=\s*\$([0-9a-fA-F]+)", line)
-        if m:
+    for line in (out / "main.sym").read_text().splitlines():
+        m = re.match(r"\s*\.label\s+(\w+)\s*=\s*\$([0-9a-fA-F]+)", line)
+        if m and not m[1].isupper():          # code/data labels, not config constants
             labels[m[1]] = int(m[2], 16)
+    # plain label list for test tools (name = $xxxx)
+    (out / "trainer-menu.labels").write_text(
+        "".join(f"{k} = ${v:04x}\n" for k, v in sorted(labels.items())))
     return labels
 
 
@@ -405,7 +413,7 @@ def main():
     labels = assemble(out)
     size = (out / "trainer-menu.bin").stat().st_size
     limit = args.max_size or (num(cfg["max_size"]) if "max_size" in cfg else None)
-    sym = [f"; TrainerMenuKit symbols for {cfg.get('name', 'menu')} (ACME/DASM/ca65/64tass)",
+    sym = [f"; TrainerMenuKit symbols for {cfg.get('name', 'menu')} (plain NAME = $xxxx: ACME/DASM/ca65/64tass)",
            f"TM_BASE = ${menu.base:04x}", f"TM_COLD = ${labels['tm_entry_cold']:04x}",
            f"TM_RESUME = ${labels['tm_entry_resume']:04x}", f"TM_RESULT = ${labels['tm_result']:04x}",
            f"TM_VALUES = ${labels['tm_values']:04x}", f"TM_END = ${labels['tm_end']:04x}",
@@ -418,6 +426,12 @@ def main():
             if it["type"] in ("action", "start"):
                 sym.append(f"TM_RET_{it['id'].upper()} = {it.get('return', 0)}")
     (out / "trainer-menu.inc").write_text("\n".join(sym) + "\n")
+    # KickAssembler: #import "trainer-menu-symbols.asm"
+    kick = [f"// TrainerMenuKit symbols for {cfg.get('name', 'menu')} (KickAssembler)"]
+    for line in sym[1:]:
+        name, value = (x.strip() for x in line.split("="))
+        kick.append(f".{'const' if name.startswith('TM_RET_') else 'label'} {name} = {value}")
+    (out / "trainer-menu-symbols.asm").write_text("\n".join(kick) + "\n")
     report = {"base": f"${menu.base:04x}", "end": f"${labels['tm_end']:04x}", "bytes": size,
               "items": len(menu.items), "valw": menu.valw, "limit": limit,
               "labels": {k: f"${v:04x}" for k, v in sorted(labels.items())
