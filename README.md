@@ -63,3 +63,7 @@ lines 51..250, that the display never blanks, that each input changes only
 the expected rows, and values/hotkeys/master gating/actions/stored results.
 Keys are pressed in the real CIA matrix through VICE's KEYBOARD snapshot
 module; the joystick through the monitor with joyport device 37.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
