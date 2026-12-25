@@ -86,6 +86,11 @@ the expected rows, and values/hotkeys/master gating/actions/stored results.
 Keys are pressed in the real CIA matrix through VICE's KEYBOARD snapshot
 module; the joystick through the monitor with joyport device 37.
 
+## Guide reader
+
+`guide/` holds the page reader for game instructions behind menu key D (same controls in
+every crack) and the text packer for it. See [guide/README.md](guide/README.md).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
